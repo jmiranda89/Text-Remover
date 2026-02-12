@@ -150,13 +150,6 @@ This project is licensed under the MIT License - see the LICENSE file for detail
 - Built with Python's tkinter library
 - Inspired by the need for efficient text processing tools in IT operations
 
-## Support
-
-If you encounter any issues or have questions:
-1. Check the [Issues](https://github.com/yourusername/text-line-remover-pro/issues) page
-2. Create a new issue with detailed description
-3. Include Python version and OS information
-
 ---
 
 **Happy Text Processing! 🚀**
