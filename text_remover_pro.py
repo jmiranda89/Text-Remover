@@ -95,13 +95,51 @@ class TextLineRemoverApp:
         control_frame = ttk.LabelFrame(main_frame, text="Removal Options", padding="10")
         control_frame.pack(fill=tk.X, pady=10)
 
-        # Search term entry
-        entry_frame = ttk.Frame(control_frame)
-        entry_frame.pack(fill=tk.X, pady=(0, 10))
+        # Removal mode selector
+        self.remove_mode = tk.StringVar(value="line")
 
-        ttk.Label(entry_frame, text="Text to remove:", font=("Arial", 10)).pack(side=tk.LEFT, padx=(0, 10))
-        self.remove_entry = ttk.Entry(entry_frame, font=("Arial", 10))
+        self.mode_frame = ttk.Frame(control_frame)
+        self.mode_frame.pack(fill=tk.X, pady=(0, 10))
+
+        ttk.Label(self.mode_frame, text="Mode:", font=("Arial", 10)).pack(side=tk.LEFT, padx=(0, 10))
+        ttk.Radiobutton(
+            self.mode_frame,
+            text="Remove matching lines",
+            variable=self.remove_mode,
+            value="line",
+            command=self.on_mode_change
+        ).pack(side=tk.LEFT, padx=(0, 15))
+        ttk.Radiobutton(
+            self.mode_frame,
+            text="Remove matching blocks (paragraphs)",
+            variable=self.remove_mode,
+            value="block",
+            command=self.on_mode_change
+        ).pack(side=tk.LEFT)
+
+        # Line-mode search entry
+        self.entry_frame = ttk.Frame(control_frame)
+        self.entry_frame.pack(fill=tk.X, pady=(0, 10))
+
+        ttk.Label(self.entry_frame, text="Text to remove:", font=("Arial", 10)).pack(side=tk.LEFT, padx=(0, 10))
+        self.remove_entry = ttk.Entry(self.entry_frame, font=("Arial", 10))
         self.remove_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 10))
+
+        # Block-mode paste area (hidden until block mode is selected)
+        self.block_frame = ttk.Frame(control_frame)
+
+        ttk.Label(
+            self.block_frame,
+            text="Block / paragraph to remove (paste the whole block; blocks are separated by blank lines):",
+            font=("Arial", 10)
+        ).pack(anchor="w", pady=(0, 5))
+        self.remove_block_text = scrolledtext.ScrolledText(
+            self.block_frame,
+            height=5,
+            wrap=tk.WORD,
+            font=("Consolas", 10)
+        )
+        self.remove_block_text.pack(fill=tk.X, expand=True)
 
         # Options
         options_frame = ttk.Frame(control_frame)
@@ -111,27 +149,29 @@ class TextLineRemoverApp:
         self.regex_enabled = tk.BooleanVar(value=False)
 
         ttk.Checkbutton(
-            options_frame, 
-            text="Case sensitive", 
+            options_frame,
+            text="Case sensitive",
             variable=self.case_sensitive
         ).pack(side=tk.LEFT, padx=(0, 20))
 
-        ttk.Checkbutton(
-            options_frame, 
-            text="Use regex", 
+        self.regex_checkbox = ttk.Checkbutton(
+            options_frame,
+            text="Use regex",
             variable=self.regex_enabled
-        ).pack(side=tk.LEFT, padx=(0, 20))
+        )
+        self.regex_checkbox.pack(side=tk.LEFT, padx=(0, 20))
 
         # Action buttons
         button_frame = ttk.Frame(control_frame)
         button_frame.pack(fill=tk.X, pady=(10, 0))
 
         self.remove_btn = ttk.Button(
-            button_frame, 
-            text="Remove Matching Lines", 
+            button_frame,
+            text="Remove Matching Lines",
             command=self.remove_text
         )
         self.remove_btn.pack(side=tk.LEFT, padx=(0, 10))
+
 
         ttk.Button(
             button_frame, 
@@ -198,64 +238,133 @@ class TextLineRemoverApp:
         self.root.bind('<Return>', lambda e: self.remove_text() if self.remove_entry.get() else None)
         self.remove_entry.bind('<Return>', lambda e: self.remove_text())
 
+    def on_mode_change(self):
+        """Swap the input widget and button label to match the selected mode."""
+        if self.remove_mode.get() == "block":
+            self.entry_frame.pack_forget()
+            self.block_frame.pack(fill=tk.X, pady=(0, 10), after=self.mode_frame)
+            self.remove_btn.config(text="Remove Matching Blocks")
+            # Regex is not applied in block mode
+            self.regex_checkbox.state(["disabled"])
+        else:
+            self.block_frame.pack_forget()
+            self.entry_frame.pack(fill=tk.X, pady=(0, 10), after=self.mode_frame)
+            self.remove_btn.config(text="Remove Matching Lines")
+            self.regex_checkbox.state(["!disabled"])
+
     def remove_text(self):
-        """Remove lines containing the specified text."""
+        """Remove lines or blocks matching the specified text."""
         try:
             full_text = self.input_text.get("1.0", tk.END).strip()
-            to_remove = self.remove_entry.get().strip()
 
             if not full_text:
                 self.update_status("No input text to process", "warning")
                 return
 
-            if not to_remove:
-                messagebox.showwarning("Warning", "Please enter text to remove.")
-                return
-
-            # Save current state for undo
-            current_output = self.output_text.get("1.0", tk.END).strip()
-            self.save_history(current_output)
-
-            # Process text
-            lines = full_text.splitlines()
-            original_count = len(lines)
-
-            if self.regex_enabled.get():
-                # Use regex matching
-                try:
-                    if self.case_sensitive.get():
-                        pattern = re.compile(to_remove)
-                    else:
-                        pattern = re.compile(to_remove, re.IGNORECASE)
-                    filtered_lines = [line for line in lines if not pattern.search(line)]
-                except re.error as e:
-                    messagebox.showerror("Regex Error", f"Invalid regex pattern: {e}")
-                    return
+            if self.remove_mode.get() == "block":
+                self.remove_blocks(full_text)
             else:
-                # Simple string matching
-                if self.case_sensitive.get():
-                    filtered_lines = [line for line in lines if to_remove not in line]
-                else:
-                    to_remove_lower = to_remove.lower()
-                    filtered_lines = [line for line in lines if to_remove_lower not in line.lower()]
-
-            new_text = '\n'.join(filtered_lines)
-            removed_count = original_count - len(filtered_lines)
-
-            # Update output
-            self.output_text.delete("1.0", tk.END)
-            self.output_text.insert("1.0", new_text)
-
-            # Update statistics
-            self.stats_label.config(
-                text=f"({len(filtered_lines)} lines remaining, {removed_count} removed)"
-            )
-
-            self.update_status(f"Removed {removed_count} line(s)", "success")
+                self.remove_lines(full_text)
 
         except Exception as e:
             messagebox.showerror("Error", f"An error occurred: {str(e)}")
             self.update_status("Error processing text", "error")
+
+    def remove_lines(self, full_text):
+        """Remove lines containing the specified text."""
+        to_remove = self.remove_entry.get().strip()
+
+        if not to_remove:
+            messagebox.showwarning("Warning", "Please enter text to remove.")
+            return
+
+        # Save current state for undo
+        current_output = self.output_text.get("1.0", tk.END).strip()
+        self.save_history(current_output)
+
+        # Process text
+        lines = full_text.splitlines()
+        original_count = len(lines)
+
+        if self.regex_enabled.get():
+            # Use regex matching
+            try:
+                if self.case_sensitive.get():
+                    pattern = re.compile(to_remove)
+                else:
+                    pattern = re.compile(to_remove, re.IGNORECASE)
+                filtered_lines = [line for line in lines if not pattern.search(line)]
+            except re.error as e:
+                messagebox.showerror("Regex Error", f"Invalid regex pattern: {e}")
+                return
+        else:
+            # Simple string matching
+            if self.case_sensitive.get():
+                filtered_lines = [line for line in lines if to_remove not in line]
+            else:
+                to_remove_lower = to_remove.lower()
+                filtered_lines = [line for line in lines if to_remove_lower not in line.lower()]
+
+        new_text = '\n'.join(filtered_lines)
+        removed_count = original_count - len(filtered_lines)
+
+        # Update output
+        self.output_text.delete("1.0", tk.END)
+        self.output_text.insert("1.0", new_text)
+
+        # Update statistics
+        self.stats_label.config(
+            text=f"({len(filtered_lines)} lines remaining, {removed_count} removed)"
+        )
+
+        self.update_status(f"Removed {removed_count} line(s)", "success")
+
+    def remove_blocks(self, full_text):
+        """Remove every block/paragraph that matches the pasted block.
+
+        Blocks are separated by one or more blank lines. A block matches when
+        its trimmed contents equal the trimmed contents of the pasted block.
+        """
+        to_remove = self.remove_block_text.get("1.0", tk.END).strip()
+
+        if not to_remove:
+            messagebox.showwarning("Warning", "Please paste the block/paragraph to remove.")
+            return
+
+        # Save current state for undo
+        current_output = self.output_text.get("1.0", tk.END).strip()
+        self.save_history(current_output)
+
+        # Split the input into blocks on runs of blank lines.
+        blocks = re.split(r'\n[ \t]*\n', full_text)
+        original_count = len(blocks)
+
+        target = to_remove
+        if not self.case_sensitive.get():
+            target = target.lower()
+
+        kept = []
+        for block in blocks:
+            compare = block.strip()
+            if not self.case_sensitive.get():
+                compare = compare.lower()
+            if compare == target:
+                continue
+            kept.append(block.strip())
+
+        new_text = '\n\n'.join(kept)
+        removed_count = original_count - len(kept)
+
+        # Update output
+        self.output_text.delete("1.0", tk.END)
+        self.output_text.insert("1.0", new_text)
+
+        # Update statistics
+        self.stats_label.config(
+            text=f"({len(kept)} blocks remaining, {removed_count} removed)"
+        )
+
+        self.update_status(f"Removed {removed_count} block(s)", "success")
 
     def save_history(self, output_text):
         """Save output state for undo/redo functionality."""
@@ -372,6 +481,8 @@ A professional text processing tool for removing lines
 containing specific text patterns.
 
 Features:
+• Remove matching lines
+• Remove matching blocks / paragraphs
 • Case-sensitive and case-insensitive matching
 • Regular expression support
 • Undo/Redo functionality
